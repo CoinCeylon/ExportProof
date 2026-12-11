@@ -14,7 +14,13 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="en" className="h-full antialiased">
       <body className="flex min-h-full flex-col bg-background font-sans text-foreground">
         <SiteHeader />
-        <main className="flex-1">{children}</main>
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex-1 scroll-mt-16 focus:outline-none"
+        >
+          {children}
+        </main>
         <SiteFooter />
       </body>
     </html>
