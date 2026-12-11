@@ -147,25 +147,31 @@
   }
 }
 
-/* Swiss Brutalist subtle interactive surface transition (hover-gated + reduced-motion safe) */
-.swiss-interactive {
-  transition:
-    transform var(--duration-fast) var(--ease-out),
-    border-color var(--duration-fast) ease,
-    background-color var(--duration-fast) ease;
-}
+@layer components {
+  /* Swiss Brutalist subtle interactive surface transition (hover-gated + reduced-motion safe) */
+  .swiss-interactive {
+    transition:
+      transform var(--duration-fast) var(--ease-out),
+      border-color var(--duration-fast) ease,
+      background-color var(--duration-fast) ease;
+  }
 
-@media (hover: hover) {
-  .swiss-interactive:hover {
-    border-color: var(--foreground);
+  @media (hover: hover) {
+    .swiss-interactive:hover {
+      border-color: var(--foreground);
+    }
+  }
+
+  .swiss-interactive:active {
+    transform: scale(0.985);
   }
 }
 
-.swiss-interactive:active {
-  transform: scale(0.985);
-}
-
 @media (prefers-reduced-motion: reduce) {
+  .swiss-interactive:active {
+    transform: none;
+  }
+
   *,
   *::before,
   *::after {
