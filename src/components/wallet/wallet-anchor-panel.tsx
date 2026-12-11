@@ -22,6 +22,12 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { WalletConnectButton } from "@/components/wallet/wallet-connect-button";
+import { TxConfirmationStatus } from "@/components/wallet/tx-confirmation-status";
+import {
+  formatConfirmationUtc,
+  isLowPreprodBalance,
+  isProofConfirmedOnChain,
+} from "@/components/wallet/tx-confirmation-utils";
 import {
   buildCardanoProofMetadata,
   getCardanoscanTxUrl,
@@ -32,6 +38,7 @@ import {
   CARDANO_PREPROD_FAUCET_URL,
   anchorProofOnCardanoPreprod,
   classifyWalletError,
+  formatLovelaceToAda,
   isPreprodAddress,
   persistProofAnchor,
   type ClassifiedWalletError,
@@ -62,6 +69,7 @@ interface ProofTxState {
   submittedTxHash: string | null;
   submittedAnchoredAt: string | null;
   pendingPersist: PendingPersistInfo | null;
+  confirmationSyncOwned: boolean;
 }
 
 const STAGE_LABELS: Record<
@@ -82,6 +90,7 @@ function createIdleProofState(proofId: string): ProofTxState {
     submittedTxHash: null,
     submittedAnchoredAt: null,
     pendingPersist: null,
+    confirmationSyncOwned: false,
   };
 }
 
@@ -117,8 +126,14 @@ export function WalletAnchorPanel({
   // Derive per-proof state synchronously so switching proofs never flashes stale tx state
   const currentState =
     txState.proofId === proof.id ? txState : createIdleProofState(proof.id);
-  const { stage, walletError, submittedTxHash, submittedAnchoredAt, pendingPersist } =
-    currentState;
+  const {
+    stage,
+    walletError,
+    submittedTxHash,
+    submittedAnchoredAt,
+    pendingPersist,
+    confirmationSyncOwned,
+  } = currentState;
 
   const metadataPreview = useMemo(() => {
     try {
@@ -215,6 +230,7 @@ export function WalletAnchorPanel({
         submittedTxHash: txHash,
         submittedAnchoredAt: anchoredAt,
         pendingPersist: null,
+        confirmationSyncOwned: false,
       });
       onAnchored(persisted.proof);
       return;
@@ -233,6 +249,7 @@ export function WalletAnchorPanel({
         anchoredAt,
         errorMessage: persisted.message,
       },
+      confirmationSyncOwned: false,
     });
   };
 
@@ -335,7 +352,7 @@ export function WalletAnchorPanel({
   if (isAnchoredView && activeTxHash) {
     const explorerUrl = getCardanoscanTxUrl(activeTxHash);
     const displayAnchoredAt = proof.anchoredAt ?? submittedAnchoredAt;
-    const isConfirmedOnChain = proof.cardanoBlockHeight !== null;
+    const isConfirmedOnChain = isProofConfirmedOnChain(proof);
 
     return (
       <Card className="border-foreground/20">
@@ -407,20 +424,34 @@ export function WalletAnchorPanel({
             <p className="mt-1.5 break-all font-mono text-xs text-foreground select-all tabular-nums">
               {activeTxHash}
             </p>
-            {(proof.cardanoBlockHeight !== null ||
-              proof.cardanoSlot !== null ||
-              displayAnchoredAt !== null) && (
+            {displayAnchoredAt && (
               <p className="mt-2 font-mono text-[11px] text-muted-foreground tabular-nums">
-                {proof.cardanoBlockHeight !== null
-                  ? `Block #${proof.cardanoBlockHeight}`
-                  : "Awaiting block confirmation"}
-                {proof.cardanoSlot !== null ? ` · Slot ${proof.cardanoSlot}` : ""}
-                {displayAnchoredAt ? ` · ${displayAnchoredAt}` : ""}
+                Submitted {formatConfirmationUtc(displayAnchoredAt)}
               </p>
             )}
           </div>
 
-          {pendingPersist && (
+          <TxConfirmationStatus
+            key={`${proof.id}:${activeTxHash}`}
+            proof={proof}
+            txHash={activeTxHash}
+            onSyncTakeover={() => {
+              updateCurrentProofState(proof.id, (prev) => ({
+                ...prev,
+                confirmationSyncOwned: true,
+              }));
+            }}
+            onConfirmed={(updatedProof) => {
+              updateCurrentProofState(proof.id, (prev) => ({
+                ...prev,
+                pendingPersist: null,
+                confirmationSyncOwned: false,
+              }));
+              onAnchored(updatedProof);
+            }}
+          />
+
+          {pendingPersist && !confirmationSyncOwned && (
             <div
               role="alert"
               className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-950 dark:text-amber-200"
@@ -515,6 +546,52 @@ export function WalletAnchorPanel({
           disabled={isBusy}
         />
 
+        {isPreprodReady &&
+          walletError?.kind !== "insufficient_funds" &&
+          isLowPreprodBalance(session?.state.lovelaceBalance) && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs text-amber-950 dark:text-amber-200"
+            >
+              <div className="flex items-start gap-2">
+                <AlertTriangle
+                  className="mt-0.5 size-4 shrink-0"
+                  aria-hidden="true"
+                />
+                <div className="space-y-1">
+                  <p className="font-semibold">
+                    Low Preprod Balance (
+                    <span className="font-mono tabular-nums">
+                      {formatLovelaceToAda(session?.state.lovelaceBalance)}
+                    </span>
+                    )
+                  </p>
+                  <p className="text-muted-foreground">
+                    Anchoring requires at least{" "}
+                    <span className="font-mono font-medium text-foreground">
+                      2.00 tADA
+                    </span>{" "}
+                    in your wallet (1.50 tADA returns to your own address; only
+                    ~0.17–0.20 tADA is spent as network fee). Copy your{" "}
+                    <code className="font-mono">addr_test1...</code> address
+                    above, request free test ADA, then click{" "}
+                    <strong>Refresh</strong>.
+                  </p>
+                </div>
+              </div>
+              <a
+                href={CARDANO_PREPROD_FAUCET_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={buttonVariants({ variant: "outline", size: "xs" })}
+              >
+                Open Preprod Faucet
+                <ExternalLink className="size-3" aria-hidden="true" />
+                <span className="sr-only"> (opens in new tab)</span>
+              </a>
+            </div>
+          )}
+
         <div className="rounded-lg border border-border bg-muted/30 p-3.5 text-xs">
           <div className="flex items-start gap-2">
             <ShieldCheck
@@ -599,7 +676,22 @@ export function WalletAnchorPanel({
               <p className="font-medium">{walletError.message}</p>
             </div>
             {walletError.kind === "insufficient_funds" && (
-              <div className="pl-6">
+              <div className="space-y-2 pl-6 text-foreground">
+                <ol className="list-decimal space-y-0.5 pl-4 text-muted-foreground">
+                  <li>
+                    Copy your <code className="font-mono">addr_test1...</code>{" "}
+                    address from the connected wallet card above.
+                  </li>
+                  <li>
+                    Request free Preprod{" "}
+                    <code className="font-mono">tADA</code> from the official
+                    Cardano Testnet Faucet.
+                  </li>
+                  <li>
+                    Click <strong>Refresh</strong> on your wallet card once
+                    funds arrive, then retry anchoring.
+                  </li>
+                </ol>
                 <a
                   href={CARDANO_PREPROD_FAUCET_URL}
                   target="_blank"
@@ -611,6 +703,14 @@ export function WalletAnchorPanel({
                   <span className="sr-only"> (opens in new tab)</span>
                 </a>
               </div>
+            )}
+            {walletError.kind === "wrong_network" && (
+              <p className="pl-6 text-muted-foreground">
+                Switch your wallet extension to{" "}
+                <strong>Cardano Preprod Testnet</strong> (network ID{" "}
+                <code className="font-mono">0</code>), click{" "}
+                <strong>Refresh</strong> above, then retry.
+              </p>
             )}
           </div>
         )}
