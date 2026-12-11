@@ -4,13 +4,21 @@
 
 ## Pre-Demo Checklist
 
-- [ ] App deployed on Vercel (or running cleanly at `http://localhost:3000`).
-- [ ] Supabase migrations applied and seeded with 3–5 realistic Sri Lankan apparel export proofs.
-- [ ] Eternl wallet set to **Cardano Preprod** with test ADA (`tADA`) from the Cardano Preprod faucet.
-- [ ] Two sample PDFs prepared:
+- [x] App deployed on Vercel (`https://export-proof.vercel.app`) with `/api/health` green.
+- [x] Supabase migrations applied and seeded with Sri Lankan apparel export proofs.
+- [x] Eternl wallet set to **Cardano Preprod** with test ADA (`tADA`) from the Cardano Preprod faucet.
+- [x] Two sample PDFs prepared:
   1. `Commercial_Invoice_SL_Apparel_2026.pdf` (authentic original)
   2. `Commercial_Invoice_SL_Apparel_2026_TAMPERED.pdf` (1-character edit to simulate tampering)
-- [ ] `BLOCKFROST_PROJECT_ID` configured for Preprod.
+- [x] `BLOCKFROST_PROJECT_ID` configured for Preprod.
+
+## Live Cardano Preprod Verification Evidence
+
+- **Live App:** https://export-proof.vercel.app
+- **Proof Code:** `EP-2026-FPQJ` (`https://export-proof.vercel.app/verify/EP-2026-FPQJ`)
+- **Cardano Preprod Tx Hash:** `b3e53d3c03b7d64b85afab0e22b4a90365ba7916e420b7de871ccb217ec89a66`
+- **Cardanoscan Preprod:** https://preprod.cardanoscan.io/transaction/b3e53d3c03b7d64b85afab0e22b4a90365ba7916e420b7de871ccb217ec89a66
+- **Block Height / Slot:** `5517767` / `141336353` (`2026-12-11 20:05:53 UTC`, Metadata Label `84720`)
 
 ## Recommended 3-Minute Demo Script
 
