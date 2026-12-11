@@ -86,6 +86,7 @@ export interface VerificationEventRow {
 export interface ListProofsFilters {
   status?: ProofStatus;
   q?: string;
+  hash?: string;
 }
 
 export interface LogVerificationEventInput {
@@ -117,6 +118,13 @@ function resolveClient(options?: ProofRepoOptions): SupabaseClient {
 }
 
 function toRequiredNumber(value: number | string, fieldName: string): number {
+  if (typeof value === "string" && value.trim() === "") {
+    throw new ProofRepoError(
+      "DATABASE_ERROR",
+      `Invalid numeric value received for ${fieldName}.`,
+      500
+    );
+  }
   const parsed = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(parsed)) {
     throw new ProofRepoError(
@@ -280,16 +288,37 @@ export function computeProofStats(
 
 /**
  * Sanitizes user search text so it is safe inside a PostgREST `.or()` `ilike` filter.
- * Strips PostgREST syntax delimiters and wildcard characters while preserving
- * filenames, proof codes, references, and hashes.
+ * Strips control characters, PostgREST syntax delimiters, and wildcard characters while
+ * preserving filenames, proof codes, references, and hashes.
  */
 export function sanitizeSearchQuery(rawQuery: string): string {
   return rawQuery
+    .replace(/[\u0000-\u001F\u007F]+/g, " ")
     .trim()
     .slice(0, MAX_SEARCH_QUERY_LENGTH)
     .replace(/[,()*"\\%]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/**
+ * Strips directory paths and control characters from an uploaded filename so local client
+ * filesystem paths and CRLF/NUL characters are never stored in public proof metadata.
+ */
+export function sanitizeFileName(rawFileName: string): string {
+  const cleaned = rawFileName
+    .replace(/[\u0000-\u001F\u007F]+/g, "")
+    .trim();
+  const baseName = cleaned.split(/[\\/]/).pop()?.trim() ?? "";
+  return baseName.slice(0, 255);
+}
+
+function sanitizeOptionalText(value: string | null | undefined): string | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  const cleaned = value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]+/g, "").trim();
+  return cleaned.length > 0 ? cleaned : null;
 }
 
 function isUniqueConstraintError(error: PostgrestError): boolean {
@@ -348,6 +377,18 @@ export async function listProofs(
 
   if (filters?.status) {
     proofsQuery = proofsQuery.eq("status", filters.status);
+  }
+
+  if (filters?.hash) {
+    const normalizedHash = normalizeSha256Hex(filters.hash);
+    if (!isValidSha256Hex(normalizedHash)) {
+      throw new ProofRepoError(
+        "INVALID_STATE",
+        "Hash filter must be a valid 64-character SHA-256 hex digest.",
+        400
+      );
+    }
+    proofsQuery = proofsQuery.eq("sha256_hash", normalizedHash);
   }
 
   const sanitizedSearch = filters?.q ? sanitizeSearchQuery(filters.q) : "";
@@ -410,6 +451,22 @@ export async function createDraftProof(
 ): Promise<ExportProof> {
   const client = resolveClient(options);
   const normalizedHash = normalizeSha256Hex(input.sha256Hash);
+  if (!isValidSha256Hex(normalizedHash)) {
+    throw new ProofRepoError(
+      "INVALID_STATE",
+      "sha256Hash must be a valid 64-character hex digest.",
+      400
+    );
+  }
+
+  const safeFileName = sanitizeFileName(input.fileName);
+  if (!safeFileName) {
+    throw new ProofRepoError(
+      "INVALID_STATE",
+      "File name must contain a valid basename.",
+      400
+    );
+  }
 
   for (let attempt = 0; attempt < MAX_CODE_GENERATION_RETRIES; attempt += 1) {
     const proofCode = generateProofCode();
@@ -417,20 +474,20 @@ export async function createDraftProof(
       .from("export_proofs")
       .insert({
         proof_code: proofCode,
-        exporter_name: input.exporterName.trim(),
-        buyer_name: input.buyerName.trim(),
-        buyer_country: input.buyerCountry.trim(),
+        exporter_name: input.exporterName.replace(/[\u0000-\u001F\u007F]+/g, " ").trim(),
+        buyer_name: input.buyerName.replace(/[\u0000-\u001F\u007F]+/g, " ").trim(),
+        buyer_country: input.buyerCountry.replace(/[\u0000-\u001F\u007F]+/g, " ").trim(),
         document_type: input.documentType,
-        document_reference: input.documentReference.trim(),
-        shipment_reference: input.shipmentReference?.trim() || null,
-        file_name: input.fileName.trim(),
+        document_reference: input.documentReference.replace(/[\u0000-\u001F\u007F]+/g, " ").trim(),
+        shipment_reference: sanitizeOptionalText(input.shipmentReference),
+        file_name: safeFileName,
         file_size_bytes: input.fileSizeBytes,
-        file_mime_type: input.fileMimeType.trim(),
+        file_mime_type: input.fileMimeType.replace(/[\u0000-\u001F\u007F]+/g, "").trim(),
         sha256_hash: normalizedHash,
         status: "draft",
         cardano_network: "preprod",
         metadata_label: EXPORTPROOF_METADATA_LABEL,
-        notes: input.notes?.trim() || null,
+        notes: sanitizeOptionalText(input.notes),
       })
       .select("*")
       .single();
@@ -446,6 +503,12 @@ export async function createDraftProof(
     if (error) {
       throw mapPostgrestError(error, "create draft export proof");
     }
+
+    throw new ProofRepoError(
+      "DATABASE_ERROR",
+      "Database did not return the created export proof.",
+      500
+    );
   }
 
   throw new ProofRepoError(
@@ -506,9 +569,21 @@ export async function findProofByHash(
   sha256Hash: string,
   options?: ProofRepoOptions
 ): Promise<ExportProof | null> {
+  const matches = await findDuplicateProofsByHash(sha256Hash, options);
+  return matches[0] ?? null;
+}
+
+/**
+ * Finds all export proofs matching an exact 64-character SHA-256 hex digest, ordered newest first.
+ * Useful for warning exporters when the same document fingerprint was already registered or anchored.
+ */
+export async function findDuplicateProofsByHash(
+  sha256Hash: string,
+  options?: ProofRepoOptions
+): Promise<ExportProof[]> {
   const normalized = normalizeSha256Hex(sha256Hash);
   if (!isValidSha256Hex(normalized)) {
-    return null;
+    return [];
   }
 
   const client = resolveClient(options);
@@ -516,14 +591,13 @@ export async function findProofByHash(
     .from("export_proofs")
     .select("*")
     .eq("sha256_hash", normalized)
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    .order("created_at", { ascending: false });
 
   if (error) {
-    throw mapPostgrestError(error, "look up export proof by SHA-256 hash");
+    throw mapPostgrestError(error, "look up export proofs by SHA-256 hash");
   }
-  return data ? mapExportProofRow(data as ExportProofRow) : null;
+  const rows = (data ?? []) as ExportProofRow[];
+  return rows.map(mapExportProofRow);
 }
 
 /**
@@ -551,8 +625,193 @@ export async function findProofByTxHash(
   return data ? mapExportProofRow(data as ExportProofRow) : null;
 }
 
+export type ExistingAnchorSnapshot = Pick<
+  ExportProof,
+  "status" | "cardanoTxHash"
+> &
+  Partial<
+    Pick<ExportProof, "cardanoBlockHeight" | "cardanoSlot" | "anchoredAt">
+  >;
+
+function normalizeIsoTimestamp(value: string | null | undefined): string | null {
+  if (!value) {
+    return null;
+  }
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : value.trim();
+}
+
 /**
- * Updates an export proof's lifecycle status and Cardano Preprod anchor metadata.
+ * Validates lifecycle and immutability rules before updating an export proof's status or Cardano anchor.
+ * - Revoked proofs are terminal and cannot be reactivated, re-anchored, or have audit fields altered.
+ * - Anchored proofs cannot overwrite or clear their `cardanoTxHash` or already-confirmed block/slot/timestamp,
+ *   nor revert to draft/anchoring/failed.
+ * - Revoking an anchored proof preserves existing on-chain audit fields and rejects mutating/clearing them.
+ * - Non-anchoring statuses (`draft`, `failed`, `revoked`) cannot attach new Cardano anchor metadata.
+ * - Transitioning to `anchored` requires a valid `cardanoTxHash`.
+ */
+export function validateProofAnchorTransition(
+  existing: ExistingAnchorSnapshot,
+  update: UpdateProofAnchorInput
+): void {
+  const existingTxHash = existing.cardanoTxHash
+    ? existing.cardanoTxHash.trim().toLowerCase()
+    : null;
+  const existingBlockHeight = existing.cardanoBlockHeight ?? null;
+  const existingSlot = existing.cardanoSlot ?? null;
+  const existingAnchoredAt = normalizeIsoTimestamp(existing.anchoredAt);
+
+  const hasIncomingTxHash = update.cardanoTxHash !== undefined;
+  const incomingTxHash = hasIncomingTxHash
+    ? update.cardanoTxHash
+      ? update.cardanoTxHash.trim().toLowerCase()
+      : null
+    : undefined;
+  const hasIncomingBlockHeight = update.cardanoBlockHeight !== undefined;
+  const hasIncomingSlot = update.cardanoSlot !== undefined;
+  const hasIncomingAnchoredAt = update.anchoredAt !== undefined;
+  const incomingAnchoredAt = hasIncomingAnchoredAt
+    ? normalizeIsoTimestamp(update.anchoredAt)
+    : undefined;
+
+  if (existing.status === "revoked") {
+    if (update.status !== "revoked") {
+      throw new ProofRepoError(
+        "CONFLICT",
+        "Revoked export proofs cannot be reactivated or re-anchored. Issue a new proof for a replacement document.",
+        409
+      );
+    }
+
+    if (
+      (hasIncomingTxHash && incomingTxHash !== existingTxHash) ||
+      (hasIncomingBlockHeight && update.cardanoBlockHeight !== existingBlockHeight) ||
+      (hasIncomingSlot && update.cardanoSlot !== existingSlot) ||
+      (hasIncomingAnchoredAt && incomingAnchoredAt !== existingAnchoredAt)
+    ) {
+      throw new ProofRepoError(
+        "CONFLICT",
+        "Cannot modify Cardano anchor audit fields on a revoked export proof.",
+        409
+      );
+    }
+
+    return;
+  }
+
+  if (existing.status === "anchored") {
+    if (update.status !== "anchored" && update.status !== "revoked") {
+      throw new ProofRepoError(
+        "CONFLICT",
+        `Anchored export proofs cannot transition back to '${update.status}'. Revoke the proof instead.`,
+        409
+      );
+    }
+
+    if (
+      existingTxHash &&
+      hasIncomingTxHash &&
+      incomingTxHash !== existingTxHash
+    ) {
+      throw new ProofRepoError(
+        "CONFLICT",
+        "Cardano transaction hash is immutable once a proof is anchored and cannot be overwritten or cleared.",
+        409
+      );
+    }
+
+    if (update.status === "revoked") {
+      if (
+        (hasIncomingBlockHeight && update.cardanoBlockHeight !== existingBlockHeight) ||
+        (hasIncomingSlot && update.cardanoSlot !== existingSlot) ||
+        (hasIncomingAnchoredAt && incomingAnchoredAt !== existingAnchoredAt)
+      ) {
+        throw new ProofRepoError(
+          "CONFLICT",
+          "Revoking an anchored proof must preserve its existing Cardano block, slot, and timestamp audit fields.",
+          409
+        );
+      }
+      return;
+    }
+
+    // Staying anchored: allow null -> confirmed backfill, reject clearing or changing confirmed values
+    if (
+      existingBlockHeight !== null &&
+      hasIncomingBlockHeight &&
+      update.cardanoBlockHeight !== existingBlockHeight
+    ) {
+      throw new ProofRepoError(
+        "CONFLICT",
+        "Confirmed Cardano block height cannot be overwritten or cleared.",
+        409
+      );
+    }
+
+    if (
+      existingSlot !== null &&
+      hasIncomingSlot &&
+      update.cardanoSlot !== existingSlot
+    ) {
+      throw new ProofRepoError(
+        "CONFLICT",
+        "Confirmed Cardano slot cannot be overwritten or cleared.",
+        409
+      );
+    }
+
+    if (
+      existingAnchoredAt !== null &&
+      hasIncomingAnchoredAt &&
+      incomingAnchoredAt !== existingAnchoredAt
+    ) {
+      throw new ProofRepoError(
+        "CONFLICT",
+        "Anchored timestamp cannot be overwritten or cleared once set.",
+        409
+      );
+    }
+  } else if (
+    update.status === "draft" ||
+    update.status === "failed" ||
+    update.status === "revoked"
+  ) {
+    const setsNewAnchorField =
+      (hasIncomingTxHash && incomingTxHash !== null && incomingTxHash !== existingTxHash) ||
+      (hasIncomingBlockHeight &&
+        update.cardanoBlockHeight !== null &&
+        update.cardanoBlockHeight !== existingBlockHeight) ||
+      (hasIncomingSlot &&
+        update.cardanoSlot !== null &&
+        update.cardanoSlot !== existingSlot) ||
+      (hasIncomingAnchoredAt &&
+        incomingAnchoredAt !== null &&
+        incomingAnchoredAt !== existingAnchoredAt);
+
+    if (setsNewAnchorField) {
+      throw new ProofRepoError(
+        "CONFLICT",
+        `Cannot attach Cardano anchor metadata when setting status to '${update.status}'.`,
+        409
+      );
+    }
+  }
+
+  if (update.status === "anchored") {
+    const effectiveTxHash = hasIncomingTxHash ? incomingTxHash : existingTxHash;
+    if (!effectiveTxHash || !isValidCardanoTxHash(effectiveTxHash)) {
+      throw new ProofRepoError(
+        "INVALID_STATE",
+        "A valid 64-character cardanoTxHash is required when setting status to anchored.",
+        400
+      );
+    }
+  }
+}
+
+/**
+ * Updates an export proof's lifecycle status and Cardano Preprod anchor metadata,
+ * enforcing revocation, immutability, and optimistic concurrency guards.
  */
 export async function updateProofAnchor(
   idOrCode: string,
@@ -564,6 +823,8 @@ export async function updateProofAnchor(
     return null;
   }
 
+  validateProofAnchorTransition(existing, update);
+
   const client = resolveClient(options);
 
   const patch: Record<string, string | number | null> = {
@@ -571,35 +832,71 @@ export async function updateProofAnchor(
   };
 
   if (update.cardanoTxHash !== undefined) {
-    patch.cardano_tx_hash = update.cardanoTxHash
+    const normalizedTxHash = update.cardanoTxHash
       ? update.cardanoTxHash.trim().toLowerCase()
       : null;
+    if (normalizedTxHash !== existing.cardanoTxHash) {
+      patch.cardano_tx_hash = normalizedTxHash;
+    }
   }
 
-  if (update.cardanoBlockHeight !== undefined) {
+  if (
+    update.cardanoBlockHeight !== undefined &&
+    update.cardanoBlockHeight !== existing.cardanoBlockHeight
+  ) {
     patch.cardano_block_height = update.cardanoBlockHeight;
   }
 
-  if (update.cardanoSlot !== undefined) {
+  if (
+    update.cardanoSlot !== undefined &&
+    update.cardanoSlot !== existing.cardanoSlot
+  ) {
     patch.cardano_slot = update.cardanoSlot;
   }
 
   if (update.anchoredAt !== undefined) {
-    patch.anchored_at = update.anchoredAt;
+    if (
+      normalizeIsoTimestamp(update.anchoredAt) !==
+      normalizeIsoTimestamp(existing.anchoredAt)
+    ) {
+      patch.anchored_at = update.anchoredAt;
+    }
+  } else if (update.status === "anchored" && existing.anchoredAt === null) {
+    patch.anchored_at = new Date().toISOString();
   }
 
   const { data, error } = await client
     .from("export_proofs")
     .update(patch)
     .eq("id", existing.id)
+    .eq("status", existing.status)
+    .eq("updated_at", existing.updatedAt)
     .select("*")
-    .single();
+    .maybeSingle();
 
   if (error) {
     throw mapPostgrestError(error, "update export proof anchor");
   }
 
+  if (!data) {
+    throw new ProofRepoError(
+      "CONFLICT",
+      "Export proof was modified concurrently. Refresh and retry.",
+      409
+    );
+  }
+
   return mapExportProofRow(data as ExportProofRow);
+}
+
+/**
+ * Marks an export proof as `revoked` while preserving any existing Cardano anchor audit fields.
+ */
+export async function revokeProof(
+  idOrCode: string,
+  options?: ProofRepoOptions
+): Promise<ExportProof | null> {
+  return updateProofAnchor(idOrCode, { status: "revoked" }, options);
 }
 
 /**
@@ -609,20 +906,38 @@ export async function logVerificationEvent(
   input: LogVerificationEventInput,
   options?: ProofRepoOptions
 ): Promise<VerificationEvent> {
-  const client = resolveClient(options);
+  const trimmedProofId = input.proofId.trim();
+  if (!isUuid(trimmedProofId)) {
+    throw new ProofRepoError(
+      "INVALID_STATE",
+      "proofId must be a valid UUID when logging a verification event.",
+      400
+    );
+  }
+
   const normalizedHash = input.submittedHash
     ? normalizeSha256Hex(input.submittedHash)
     : null;
+  if (normalizedHash !== null && !isValidSha256Hex(normalizedHash)) {
+    throw new ProofRepoError(
+      "INVALID_STATE",
+      "submittedHash must be a valid 64-character SHA-256 hex digest.",
+      400
+    );
+  }
+
+  const client = resolveClient(options);
+  const cleanedNote = sanitizeOptionalText(input.verifierNote)?.slice(0, 500) ?? null;
 
   const { data, error } = await client
     .from("verification_events")
     .insert({
-      proof_id: input.proofId,
+      proof_id: trimmedProofId.toLowerCase(),
       submitted_hash: normalizedHash,
       result: input.result,
       on_chain_checked: Boolean(input.onChainChecked),
       on_chain_match: input.onChainMatch ?? null,
-      verifier_note: input.verifierNote?.trim() || null,
+      verifier_note: cleanedNote,
     })
     .select("*")
     .single();
@@ -647,9 +962,12 @@ export async function getRecentVerificationEvents(
     return [];
   }
 
+  const finiteLimit = Number.isFinite(limit)
+    ? Math.trunc(limit)
+    : DEFAULT_VERIFICATION_EVENTS_LIMIT;
   const safeLimit = Math.min(
     MAX_VERIFICATION_EVENTS_LIMIT,
-    Math.max(1, Math.trunc(limit))
+    Math.max(1, finiteLimit)
   );
 
   const client = resolveClient(options);
