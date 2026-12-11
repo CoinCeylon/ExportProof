@@ -99,7 +99,9 @@ Midnight-based selective disclosure is planned as an optional post-MVP extension
 
 ## Project Status
 
-Under active development for UniHack 2026.
+Deployed and live for **UniHack 2026**:
+- **Live Demo:** https://export-proof.vercel.app
+- **Health Check:** https://export-proof.vercel.app/api/health
 
 ## License
 
