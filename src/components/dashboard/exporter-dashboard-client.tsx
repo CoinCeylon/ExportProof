@@ -292,7 +292,7 @@ export function ExporterDashboardClient() {
         className="overflow-hidden rounded-lg border border-border bg-card"
       >
         <div className="flex flex-col gap-3 border-b border-border p-4 md:flex-row md:items-center md:justify-between">
-          <div className="max-w-full overflow-x-auto pb-0.5 md:pb-0">
+          <div className="max-w-full overflow-x-auto overflow-y-hidden pb-0.5 md:pb-0">
             <Tabs
               value={statusFilter}
               onValueChange={(nextValue) => {
