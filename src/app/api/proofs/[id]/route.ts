@@ -13,7 +13,7 @@ import type { ProofDetailResponse } from "@/types/api";
 export const dynamic = "force-dynamic";
 
 const SUPABASE_UNCONFIGURED_MESSAGE =
-  "Supabase is not configured. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY (or SUPABASE_SERVICE_ROLE_KEY) in .env.local.";
+  "Supabase database service is not configured. Configure the Supabase project URL and API keys to enable export proof storage.";
 
 function withNoStore<T extends Response>(response: T): T {
   response.headers.set("Cache-Control", "no-store");
@@ -62,9 +62,9 @@ export async function GET(
 
 /**
  * PATCH /api/proofs/[id]
- * Validates anchor update payload against `updateProofAnchorSchema`, requires a valid
- * `cardanoTxHash` when transitioning to `anchored`, persists changes in Supabase, and
- * returns the updated `ExportProof`.
+ * Validates anchor/revocation payload against `updateProofAnchorSchema`, requires a valid
+ * `cardanoTxHash` when transitioning to `anchored`, enforces revocation and tx-hash immutability
+ * guards in the repository layer, and returns the updated `ExportProof`.
  */
 export async function PATCH(
   request: NextRequest,

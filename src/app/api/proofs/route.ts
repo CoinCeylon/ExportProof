@@ -6,14 +6,14 @@ import {
   ProofRepoError,
 } from "@/lib/proofs-repo";
 import { isSupabaseServerConfigured } from "@/lib/supabase";
-import { createProofSchema } from "@/lib/validation";
+import { createProofSchema, sha256Schema } from "@/lib/validation";
 import type { ListProofsResponse } from "@/types/api";
 import { PROOF_STATUSES, type ProofStatus } from "@/types/export-proof";
 
 export const dynamic = "force-dynamic";
 
 const SUPABASE_UNCONFIGURED_MESSAGE =
-  "Supabase is not configured. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY (or SUPABASE_SERVICE_ROLE_KEY) in .env.local.";
+  "Supabase database service is not configured. Configure the Supabase project URL and API keys to enable export proof storage.";
 
 function withNoStore<T extends Response>(response: T): T {
   response.headers.set("Cache-Control", "no-store");
@@ -33,12 +33,13 @@ function handleRepoError(error: unknown, fallbackMessage: string) {
 
 /**
  * GET /api/proofs
- * Queries `export_proofs` from Supabase with optional `status` and `q` filters,
+ * Queries `export_proofs` from Supabase with optional `status`, `q`, and exact `hash` filters,
  * and returns `ListProofsResponse` with overall ledger KPI stats.
  */
 export async function GET(request: NextRequest) {
   const rawStatus = request.nextUrl.searchParams.get("status")?.trim();
   const rawQuery = request.nextUrl.searchParams.get("q")?.trim();
+  const rawHash = request.nextUrl.searchParams.get("hash")?.trim();
 
   let statusFilter: ProofStatus | undefined;
   if (rawStatus) {
@@ -54,6 +55,21 @@ export async function GET(request: NextRequest) {
     statusFilter = rawStatus;
   }
 
+  let hashFilter: string | undefined;
+  if (rawHash) {
+    const parsedHash = sha256Schema.safeParse(rawHash);
+    if (!parsedHash.success) {
+      return withNoStore(
+        jsonError(
+          "VALIDATION_ERROR",
+          "Query parameter hash must be a valid 64-character SHA-256 hex digest.",
+          400
+        )
+      );
+    }
+    hashFilter = parsedHash.data;
+  }
+
   if (!isSupabaseServerConfigured()) {
     return withNoStore(
       jsonError("SUPABASE_UNCONFIGURED", SUPABASE_UNCONFIGURED_MESSAGE, 503)
@@ -64,6 +80,7 @@ export async function GET(request: NextRequest) {
     const result: ListProofsResponse = await listProofs({
       status: statusFilter,
       q: rawQuery || undefined,
+      hash: hashFilter,
     });
     return withNoStore(jsonOk(result));
   } catch (error) {
