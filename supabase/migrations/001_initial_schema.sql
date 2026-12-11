@@ -44,9 +44,9 @@ create table if not exists public.export_proofs (
     status in ('draft', 'anchoring', 'anchored', 'revoked', 'failed')
   ),
   cardano_network text not null default 'preprod' check (cardano_network = 'preprod'),
-  cardano_tx_hash text unique,
-  cardano_block_height bigint,
-  cardano_slot bigint,
+  cardano_tx_hash text unique check (cardano_tx_hash is null or cardano_tx_hash ~ '^[a-f0-9]{64}$'),
+  cardano_block_height bigint check (cardano_block_height is null or cardano_block_height >= 0),
+  cardano_slot bigint check (cardano_slot is null or cardano_slot >= 0),
   metadata_label integer not null default 84720,
   anchored_at timestamptz,
   notes text,
@@ -72,6 +72,7 @@ create table if not exists public.verification_events (
 create index if not exists idx_export_proofs_proof_code on public.export_proofs (proof_code);
 create index if not exists idx_export_proofs_sha256_hash on public.export_proofs (sha256_hash);
 create index if not exists idx_export_proofs_tx_hash on public.export_proofs (cardano_tx_hash);
+create index if not exists idx_export_proofs_status on public.export_proofs (status);
 create index if not exists idx_export_proofs_created_at on public.export_proofs (created_at desc);
 create index if not exists idx_verification_events_proof_id on public.verification_events (proof_id, verified_at desc);
 
@@ -116,7 +117,8 @@ create policy "MVP insert export proofs"
 drop policy if exists "MVP update export proofs" on public.export_proofs;
 create policy "MVP update export proofs"
   on public.export_proofs for update
-  using (true);
+  using (true)
+  with check (true);
 
 drop policy if exists "Public can insert verification events" on public.verification_events;
 create policy "Public can insert verification events"
