@@ -9,34 +9,52 @@ export class SupabaseConfigError extends Error {
   }
 }
 
-function readEnv(name: string): string | null {
-  const value = process.env[name]?.trim();
-  return value && value.length > 0 ? value : null;
+function trimEnv(value: string | undefined): string | null {
+  const trimmed = value?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : null;
+}
+
+function isValidHttpUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function readSupabaseUrl(): string | null {
+  const url = trimEnv(process.env.NEXT_PUBLIC_SUPABASE_URL);
+  return url && isValidHttpUrl(url) ? url : null;
+}
+
+function readAnonKey(): string | null {
+  return trimEnv(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
+}
+
+function readServiceRoleKey(): string | null {
+  return trimEnv(process.env.SUPABASE_SERVICE_ROLE_KEY);
 }
 
 export function isSupabaseConfigured(): boolean {
-  const url = readEnv("NEXT_PUBLIC_SUPABASE_URL");
-  const key =
-    readEnv("SUPABASE_SERVICE_ROLE_KEY") ??
-    readEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY");
-  return Boolean(url && key);
+  return Boolean(readSupabaseUrl() && (readServiceRoleKey() ?? readAnonKey()));
 }
 
 export function isSupabaseServerConfigured(): boolean {
-  return isSupabaseConfigured();
+  return Boolean(readSupabaseUrl() && (readServiceRoleKey() ?? readAnonKey()));
 }
 
 /**
  * Returns a browser/anon Supabase client using public env variables.
- * Throws a SupabaseConfigError if Supabase has not been configured in `.env.local`.
+ * Throws a SupabaseConfigError if Supabase has not been configured.
  */
 export function getSupabaseClient(): SupabaseClient {
-  const url = readEnv("NEXT_PUBLIC_SUPABASE_URL");
-  const anonKey = readEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY");
+  const url = readSupabaseUrl();
+  const anonKey = readAnonKey();
 
   if (!url || !anonKey) {
     throw new SupabaseConfigError(
-      "Supabase is not configured. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY in .env.local."
+      "Supabase client is not configured with a valid project URL and anon key."
     );
   }
 
@@ -48,14 +66,18 @@ export function getSupabaseClient(): SupabaseClient {
  * falling back to NEXT_PUBLIC_SUPABASE_ANON_KEY for MVP local development.
  */
 export function getSupabaseServerClient(): SupabaseClient {
-  const url = readEnv("NEXT_PUBLIC_SUPABASE_URL");
-  const key =
-    readEnv("SUPABASE_SERVICE_ROLE_KEY") ??
-    readEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY");
+  if (typeof window !== "undefined") {
+    throw new Error(
+      "getSupabaseServerClient() must only be called on the server."
+    );
+  }
+
+  const url = readSupabaseUrl();
+  const key = readServiceRoleKey() ?? readAnonKey();
 
   if (!url || !key) {
     throw new SupabaseConfigError(
-      "Supabase server client is not configured. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY (or SUPABASE_SERVICE_ROLE_KEY) in .env.local."
+      "Supabase server client is not configured with a valid project URL and API key."
     );
   }
 
