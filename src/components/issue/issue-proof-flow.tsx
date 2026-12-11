@@ -7,6 +7,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { IssueProofForm } from "@/components/issue/issue-proof-form";
 import { QrShareCard } from "@/components/issue/qr-share-card";
 import { WalletAnchorSlot } from "@/components/issue/wallet-anchor-slot";
+import { WalletAnchorPanel } from "@/components/wallet/wallet-anchor-panel";
 import { isValidCardanoTxHash } from "@/lib/cardano";
 import type { ExportProof } from "@/types/export-proof";
 
@@ -109,13 +110,19 @@ export function IssueProofFlow() {
                 size="sm"
                 onClick={handleReset}
               >
-                <RotateCcw className="size-3.5" />
+                <RotateCcw className="size-3.5" aria-hidden="true" />
                 Issue Another
               </Button>
             </div>
           </div>
 
-          <WalletAnchorSlot proof={proof} onAnchored={setProof} />
+          <WalletAnchorSlot
+            proof={proof}
+            onAnchored={setProof}
+            renderWalletPanel={(slotProps) => (
+              <WalletAnchorPanel {...slotProps} />
+            )}
+          />
 
           <QrShareCard proof={proof} />
         </div>
