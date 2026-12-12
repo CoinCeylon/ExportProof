@@ -23,8 +23,8 @@ Developed for **UniHack 2026 — Blockchain for Real-World Adoption** (*Business
   <a href="./docs/ExportProof-Pitch-Video.mp4">Watch ExportProof Product Walkthrough (1080p MP4)</a>
 </video>
 
-> Direct video file: [ExportProof-Pitch-Video.mp4](./docs/ExportProof-Pitch-Video.mp4)
-
+> Direct video file: [ExportProof-Pitch-Video.mp4](./docs/ExportProof-Pitch-Video.mp4)   <br>
+> YouTube Link : https://youtu.be/EK_9E3bX5F4
 ---
 
 ## The Problem & Existing Alternatives
@@ -75,28 +75,28 @@ Cardano provides a neutral, immutable, low-fee public timestamping layer:
 
 ## Frequently Asked Questions
 
-**Why Cardano instead of a centralized database or Ethereum?**
+**Why Cardano instead of a centralized database or Ethereum?** <br>
 A centralized database can be altered by whoever controls it; international buyers need a neutral, tamper-evident timestamp. Cardano offers predictable, low transaction fees, native transaction metadata (`label 84720`) without requiring custom smart contracts for MVP anchoring, and reliable TypeScript tooling (`@meshsdk/core`, Blockfrost, Eternl).
 
-**Are confidential invoices or pricing stored on-chain?**
+**Are confidential invoices or pricing stored on-chain?** <br>
 No. Zero bytes of the PDF or unit pricing are uploaded to Cardano or Supabase. Only the 64-character SHA-256 fingerprint and minimal non-sensitive reference metadata (`EP-2026-XXXX`, document type, invoice reference) are anchored under metadata label `84720`.
 
-**Does the overseas buyer need a wallet, account, or ADA?**
+**Does the overseas buyer need a wallet, account, or ADA?** <br>
 No. Buyers open `/verify` or scan the QR code (`/verify/EP-2026-XXXX`) in any desktop or mobile browser, drop their PDF, and receive an instant verification result backed by server-side Blockfrost checks.
 
-**Does ExportProof guarantee the exporter didn't falsify the original invoice?**
+**Does ExportProof guarantee the exporter didn't falsify the original invoice?**  <br>
 No—ExportProof proves **post-issuance integrity and timestamping** (that the document has not been altered since anchoring and matches the exporter's proof), not third-party customs or auditor verification of the underlying commercial claims.
 
-**What happens if even one character in the PDF is edited?**
+**What happens if even one character in the PDF is edited?**  <br>
 SHA-256 is avalanche-sensitive: changing a single character (for example, `$18,450.00` to `$19,450.00`) produces a completely different 64-character digest, immediately triggering a **Tamper Alert — Hash Mismatch** banner showing both hashes side-by-side.
 
-**What if a document is superseded or cancelled?**
+**What if a document is superseded or cancelled?** <br>
 Exporters can revoke a proof (`status = 'revoked'`). Database lifecycle guards (`002_lifecycle_guards.sql`) prevent overwriting an anchored transaction hash, and any subsequent buyer verification immediately returns a **Revoked** warning.
 
-**How is the blockchain integration verified as real?**
+**How is the blockchain integration verified as real?**   <br>
 Every blockchain write uses a real CIP-30 wallet signature (`Eternl` on Preprod) via `MeshTxBuilder`, and verification queries live Blockfrost Preprod endpoints (`/txs/{hash}` and `/txs/{hash}/metadata`). You can inspect the live anchored proof [`EP-2026-FPQJ`](https://export-proof.vercel.app/verify/EP-2026-FPQJ) directly on [Cardanoscan Preprod](https://preprod.cardanoscan.io/transaction/b3e53d3c03b7d64b85afab0e22b4a90365ba7916e420b7de871ccb217ec89a66).
 
-**How does Midnight fit into the post-MVP roadmap?**
+**How does Midnight fit into the post-MVP roadmap?**  <br>
 Once the Cardano integrity MVP is adopted, **Midnight** selective disclosure (via zero-knowledge proofs) is planned as an extension so exporters can prove specific trade attributes—such as shipment value thresholds or origin eligibility—to customs, banks, or buyers without revealing raw commercial invoice figures.
 
 ---
