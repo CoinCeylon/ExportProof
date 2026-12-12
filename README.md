@@ -90,6 +90,7 @@ See [AGENTS.md](./AGENTS.md) for engineering standards, file ownership boundarie
 - [System Architecture](./docs/ARCHITECTURE.md)
 - [Market Research & Business Model](./docs/MARKET.md)
 - [Demo Guide](./docs/DEMO.md)
+- [Pitch & Demo Video (1080p MP4)](./docs/ExportProof-Pitch-Video.mp4)
 
 ## Blockchain and Privacy
 
@@ -101,6 +102,7 @@ Midnight-based selective disclosure is planned as an optional post-MVP extension
 
 Deployed and live for **UniHack 2026**:
 - **Live Demo:** https://export-proof.vercel.app
+- **Pitch Video (1080p Full HD):** [ExportProof-Pitch-Video.mp4](./docs/ExportProof-Pitch-Video.mp4)
 - **Health Check:** https://export-proof.vercel.app/api/health
 
 ## License

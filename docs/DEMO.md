@@ -14,6 +14,7 @@
 
 ## Live Cardano Preprod Verification Evidence
 
+- **Pitch & Demo Video (1080p Full HD, 3m 52s):** [ExportProof-Pitch-Video.mp4](./ExportProof-Pitch-Video.mp4)
 - **Live App:** https://export-proof.vercel.app
 - **Proof Code:** `EP-2026-FPQJ` (`https://export-proof.vercel.app/verify/EP-2026-FPQJ`)
 - **Cardano Preprod Tx Hash:** `b3e53d3c03b7d64b85afab0e22b4a90365ba7916e420b7de871ccb217ec89a66`
